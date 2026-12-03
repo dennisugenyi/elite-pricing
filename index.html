@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+<title>Elite Pricing</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#1F2A44">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Elite Pricing">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<style>
+  body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f5f7;color:#1b1b1b;font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+  .box{max-width:340px;padding:24px;text-align:center;display:flex;flex-direction:column;gap:10px;align-items:center}
+  .logo{width:56px;height:56px;border-radius:14px;background:#1F2A44;color:#C9A227;display:grid;place-items:center;font:700 22px system-ui}
+  h1{font-size:1.2rem;margin:0}
+  p{margin:0;color:#6b7280}
+  button{border:0;background:#1F2A44;color:#fff;padding:12px 20px;border-radius:8px;font:600 15px system-ui;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="logo">EP</div>
+  <h1>Elite Pricing</h1>
+  <p id="msg">Opening…</p>
+  <button id="retry" hidden>Try again</button>
+</div>
+<script>
+/* Elite Pricing home-screen app (works without signal).
+   It shows the same Elite Pricing screens as the Google link, saved on this phone,
+   and talks to the same Google Sheet when there is signal. */
+(function () {
+  "use strict";
+  var EXEC = "https://script.google.com/macros/s/AKfycbx_wKcMrKtV_iwjnc90drQjQTEYbvaxGfVx5Bv3J2pGFOs_q2quQ4DWUKp0i_b1G1t7CQ/exec";
+  var K_HTML = "epo_client", K_VER = "epo_ver";
+  var KEEP = [];   // the pricing app already keeps its own sign-in on the phone
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(function () {});
+  }
+
+  function get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function put(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }
+
+  /* Runs inside the app page. Stands in for Google's connection so the app's own
+     code works unchanged, and quietly fetches any newer version of the app screens. */
+  function bridge(EXEC, K_HTML, K_VER, KEEP) {
+    try {
+      var ss = window.sessionStorage, ls = window.localStorage;
+      var keep = function (k) { return KEEP.indexOf(k) >= 0; };
+      var shim = {
+        getItem: function (k) { return keep(k) ? ls.getItem("hs_" + k) : ss.getItem(k); },
+        setItem: function (k, v) { if (keep(k)) ls.setItem("hs_" + k, v); else ss.setItem(k, v); },
+        removeItem: function (k) { if (keep(k)) ls.removeItem("hs_" + k); else ss.removeItem(k); },
+        clear: function () { KEEP.forEach(function (k) { ls.removeItem("hs_" + k); }); ss.clear(); },
+        key: function (i) { return ss.key(i); },
+        get length() { return ss.length; }
+      };
+      Object.defineProperty(window, "sessionStorage", { value: shim, configurable: true });
+    } catch (e) {}
+
+    function post(body, ms) {
+      var ctl = window.AbortController ? new AbortController() : null;
+      var t = setTimeout(function () { if (ctl) ctl.abort(); }, ms || 60000);
+      return fetch(EXEC, { method: "POST", body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined, cache: "no-store" })
+        .then(function (r) { if (!r.ok) throw new Error("Server " + r.status); return r.text(); })
+        .then(function (txt) { clearTimeout(t); return JSON.parse(txt); },
+              function (e) { clearTimeout(t); throw e; });
+    }
+    function runner(ok, fail) {
+      return new Proxy({}, { get: function (_, name) {
+        if (name === "withSuccessHandler") return function (h) { return runner(h, fail); };
+        if (name === "withFailureHandler") return function (h) { return runner(ok, h); };
+        if (name === "withUserObject") return function () { return runner(ok, fail); };
+        return function () {
+          var a = [].slice.call(arguments);
+          post({ fn: name, args: a }).then(function (d) {
+            if (d && typeof d.e === "string") { if (fail) fail(new Error(d.e)); }
+            else if (ok) ok(d ? d.r : undefined);
+          }, function () { if (fail) fail(new Error("NetworkError: Connection failure")); });
+        };
+      } });
+    }
+    window.google = { script: { run: runner(null, null) } };
+    setTimeout(function () {
+      if (!navigator.onLine) return;
+      post({ fn: "__client" }, 90000).then(function (d) {
+        if (d.ok && d.html && d.v !== localStorage.getItem(K_VER)) {
+          try { localStorage.setItem(K_HTML, d.html); localStorage.setItem(K_VER, d.v); } catch (e) {}
+        }
+      }).catch(function () {});
+    }, 5000);
+  }
+
+  function show(html) {
+    var head = '<link rel="manifest" href="manifest.json"><meta name="theme-color" content="#1F2A44">' +
+      '<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Elite Pricing">' +
+      '<link rel="apple-touch-icon" href="icon-192.png"><link rel="icon" href="icon-192.png"><title>Elite Pricing</title>' +
+      "<script>(" + bridge.toString() + ")(" + JSON.stringify(EXEC) + "," + JSON.stringify(K_HTML) + "," + JSON.stringify(K_VER) + "," + JSON.stringify(KEEP) + ")<\/script>";
+    html = /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, function (m) { return m + head; }) : head + html;
+    document.open(); document.write(html); document.close();
+  }
+
+  function firstLoad() {
+    var msg = document.getElementById("msg"), btn = document.getElementById("retry");
+    msg.textContent = "Getting Elite Pricing ready on this phone…"; btn.hidden = true;
+    fetch(EXEC, { method: "POST", body: JSON.stringify({ fn: "__client" }), cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.ok || !d.html) throw new Error("bad reply");
+        put(K_HTML, d.html); put(K_VER, d.v);
+        show(d.html);
+      })
+      .catch(function () {
+        msg.textContent = "No connection. Elite Pricing needs signal just this first time. After that it opens without signal.";
+        btn.hidden = false;
+      });
+  }
+
+  function start() {
+    var cached = get(K_HTML);
+    if (cached) show(cached); else firstLoad();
+  }
+  document.getElementById("retry").onclick = firstLoad;
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", function () { setTimeout(start, 0); });
+  else setTimeout(start, 0);
+})();
+</script>
+</body>
+</html>
