@@ -62,7 +62,7 @@
 
     function post(body, ms) {
       var ctl = window.AbortController ? new AbortController() : null;
-      var t = setTimeout(function () { if (ctl) ctl.abort(); }, ms || 60000);
+      var t = setTimeout(function () { if (ctl) ctl.abort(); }, ms || 330000);
       return fetch(EXEC, { method: "POST", body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined, cache: "no-store" })
         .then(function (r) { if (!r.ok) throw new Error("Server " + r.status); return r.text(); })
         .then(function (txt) { clearTimeout(t); return JSON.parse(txt); },
